@@ -1,7 +1,7 @@
 """
 Verimed recalls reader — reads the recall channels with the reader Telegram account
 and sends new messages to the Verimed Apps Script (Recalls.gs).
-Runs on GitHub Actions every ~15 minutes. Secrets needed:
+Runs on GitHub Actions: one run stays alive ~6 hours and pulls every 5 minutes. Secrets needed:
   TG_API_ID, TG_API_HASH, TG_SESSION, APPS_SCRIPT_URL, RECALLS_SECRET
 Channels: one per line in channels.txt (@username, t.me link, or numeric id)
 """
@@ -22,7 +22,9 @@ MAX_PER_CHANNEL = int(os.environ.get("MAX_PER_CHANNEL", "300"))
 
 
 START = time.time()
-LIMIT = 11 * 60          # نخلص قبل حد GitHub (14 دقيقة) بفرق مريح
+LOOP_MIN = int(os.environ.get("LOOP_MIN", "340"))   # 🔁 يظل شغال قرابة 6 ساعات ويسحب كل EVERY_MIN دقايق (GitHub يأخر الجدولة كثير)
+EVERY_MIN = int(os.environ.get("EVERY_MIN", "5"))
+LIMIT = 11 * 60
 
 
 def call(action, payload, tries=5):
@@ -67,14 +69,15 @@ def channels():
     return out
 
 
-async def main():
+async def pull(client, ents):
     state = call("recallState", {})
     last = state.get("last", {})
     since = dt.datetime.fromisoformat(state.get("since", "2026-12-01")).replace(tzinfo=dt.timezone(dt.timedelta(hours=3)))
-    async with TelegramClient(StringSession(SESSION), API_ID, API_HASH) as client:
+    if True:
         for chan_no, ch in enumerate(channels(), 1):
             try:
-                ent = await client.get_entity(ch)
+                ent = ents.get(ch) or await client.get_entity(ch)
+                ents[ch] = ent
             except Exception as e:
                 print("!! cannot open a channel:", type(e).__name__); continue
             chat_id = str(ent.id)
@@ -117,25 +120,22 @@ async def main():
                 call("recallIngest", {"items": batch})
             print(f"✓ channel {chan_no}: {len(order)} new")
 
-    # التصحيح: 3 خطوط بنفس الوقت (كل خط ياخذ ثلث الرسائل) — أسرع ×3
-    PARTS = int(os.environ.get("PARTS", "3"))
-
-    def worker(part):
-        while LIMIT - (time.time() - START) > 6 * 60:   # نبدأ دفعة بس لو باقي وقت يكفيها
+async def main():
+    ents = {}
+    async with TelegramClient(StringSession(SESSION), API_ID, API_HASH) as client:
+        cycle = 0
+        while True:
+            cycle += 1
+            t = time.time()
             try:
-                left = call("recallProcess", {"part": part, "parts": PARTS}, tries=1).get("left", 0)
-            except RuntimeError as e:
-                print(f"خط {part}: وقفنا هالمرة:", e)
-                return
-            print(f"خط {part} — باقي:", left)
-            if left == 0:
-                return
-            if left < 0:        # المؤقت شغال على نفس الخط — نستنى شوي
-                time.sleep(30)
-
-    import concurrent.futures as cf
-    with cf.ThreadPoolExecutor(max_workers=PARTS) as ex:
-        list(ex.map(worker, range(PARTS)))
+                await pull(client, ents)
+            except Exception as e:
+                print("!! pull failed:", type(e).__name__, e)
+            print(f"— دورة {cycle} خلصت ({int(time.time() - t)} ث)")
+            if time.time() - START > LOOP_MIN * 60:
+                break
+            await asyncio.sleep(max(30, EVERY_MIN * 60 - (time.time() - t)))
+    # التصحيح يمشي لحاله في الموقع كل 10 دقايق (recallsWork) — القارئ بس يسحب
 
 if __name__ == "__main__":
     asyncio.run(main())
