@@ -1,7 +1,7 @@
 name: Recalls reader
 on:
   schedule:
-    - cron: "3,13,23,33,43,53 * * * *"   # كل 10 دقايق، بعيد عن رأس الساعة عشان ما يتأخر
+    - cron: "7 * * * *"   # كل ساعة يتأكد إن فيه قارئ شغال (كل تشغيلة تظل ~6 ساعات وتسحب كل 5 دقايق)
   workflow_dispatch:
 concurrency:
   group: recalls
@@ -9,7 +9,7 @@ concurrency:
 jobs:
   read:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
