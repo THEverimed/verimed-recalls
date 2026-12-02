@@ -120,6 +120,21 @@ async def pull(client, ents):
                 call("recallIngest", {"items": batch})
             print(f"✓ channel {chan_no}: {len(order)} new")
 
+PARTS = int(os.environ.get("PROCESS_PARTS", "2"))   # كم خط تصحيح بنفس الوقت
+
+
+def process_once():
+    """يطلب من الموقع يصحح الجديد — كطلب ويب (ما ينحسب من حد الـ90 دقيقة اليومي للمشغلات)."""
+    from concurrent.futures import ThreadPoolExecutor
+    def one(part):
+        try:
+            return call("recallProcess", {"part": part, "parts": PARTS}, tries=2).get("left", 0)
+        except Exception as e:
+            print("!! process", part, type(e).__name__, e); return -2
+    with ThreadPoolExecutor(PARTS) as ex:
+        return list(ex.map(one, range(PARTS)))
+
+
 async def main():
     ents = {}
     async with TelegramClient(StringSession(SESSION), API_ID, API_HASH) as client:
@@ -131,11 +146,17 @@ async def main():
                 await pull(client, ents)
             except Exception as e:
                 print("!! pull failed:", type(e).__name__, e)
+            # 🧠 بعد السحب: نصحح على طول، ونكمل لو فيه باقي (لين نقرب من موعد السحب الجاي)
+            for _ in range(3):
+                left = await asyncio.to_thread(process_once)
+                print("  تصحيح — باقي:", left)
+                if not any(x > 0 for x in left) or time.time() - t > max(60, EVERY_MIN * 60 - 280):
+                    break
             print(f"— دورة {cycle} خلصت ({int(time.time() - t)} ث)")
             if time.time() - START > LOOP_MIN * 60:
                 break
             await asyncio.sleep(max(30, EVERY_MIN * 60 - (time.time() - t)))
-    # التصحيح يمشي لحاله في الموقع كل 10 دقايق (recallsWork) — القارئ بس يسحب
+    # لو القارئ وقف، الموقع يرجع يصحح لحاله كل 10 دقايق (recallsWork) بعد 12 دقيقة
 
 if __name__ == "__main__":
     asyncio.run(main())
