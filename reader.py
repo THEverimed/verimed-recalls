@@ -8,6 +8,8 @@ the admin presses «اسحب من القنوات الحين». Secrets needed:
 Channels: one per line in channels.txt (@username, t.me link, or numeric id)
 """
 import asyncio, base64, io, json, os, sys, time, datetime as dt
+try: sys.stdout.reconfigure(line_buffering=True)   # السجل في GitHub يطلع أول بأول (بدل ما ينطبع كله في آخر التشغيلة)
+except Exception: pass
 import requests
 from telethon import TelegramClient
 from telethon.sessions import StringSession
