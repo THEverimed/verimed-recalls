@@ -1,7 +1,9 @@
 """
 Verimed recalls reader — reads the recall channels with the reader Telegram account
 and sends new messages to the Verimed Apps Script (Recalls.gs).
-Runs on GitHub Actions: one run stays alive ~6 hours and pulls every 5 minutes. Secrets needed:
+Runs on GitHub Actions: one run stays alive ~6 hours. It asks the site to correct every 5 minutes,
+but pulls the channels only every PULL_EVERY_MIN (from the site, default 60) — or right away when
+the admin presses «اسحب من القنوات الحين». Secrets needed:
   TG_API_ID, TG_API_HASH, TG_SESSION, APPS_SCRIPT_URL, RECALLS_SECRET
 Channels: one per line in channels.txt (@username, t.me link, or numeric id)
 """
@@ -69,8 +71,8 @@ def channels():
     return out
 
 
-async def pull(client, ents):
-    state = call("recallState", {})
+async def pull(client, ents, state=None):
+    state = state or call("recallState", {})
     last = state.get("last", {})
     since = dt.datetime.fromisoformat(state.get("since", "2026-12-01")).replace(tzinfo=dt.timezone(dt.timedelta(hours=3)))
     if True:
@@ -137,15 +139,32 @@ def process_once():
 
 async def main():
     ents = {}
+    last_pull = None     # آخر سحب من القنوات (وقت الجهاز)
+    done_req = 0         # آخر طلب «اسحب الحين» نفذناه (ملي ثانية من الموقع)
     async with TelegramClient(StringSession(SESSION), API_ID, API_HASH) as client:
         cycle = 0
         while True:
             cycle += 1
             t = time.time()
+            # 📥 السحب كل ساعة (أو على طول لو الأدمن ضغطت «اسحب الحين») — والتصحيح يظل كل 5 دقايق
+            state = None
             try:
-                await pull(client, ents)
+                state = call("recallState", {}, tries=2)
             except Exception as e:
-                print("!! pull failed:", type(e).__name__, e)
+                print("!! state failed:", type(e).__name__, e)
+            if state is not None:
+                every = int(os.environ.get("PULL_EVERY_MIN") or state.get("pull_every") or 60)
+                req = int(state.get("pull_req") or 0)
+                due = last_pull is None or time.time() - last_pull >= every * 60
+                asked = req > done_req and last_pull is not None
+                if due or asked:
+                    try:
+                        await pull(client, ents, state)
+                        last_pull = time.time()
+                        done_req = max(done_req, req)
+                        print("📥 سحب", "(طلب الأدمن)" if asked and not due else f"(كل {every} دقيقة)")
+                    except Exception as e:
+                        print("!! pull failed:", type(e).__name__, e)
             # 🧠 بعد السحب: نصحح على طول، ونكمل لو فيه باقي (لين نقرب من موعد السحب الجاي)
             for _ in range(3):
                 left = await asyncio.to_thread(process_once)
